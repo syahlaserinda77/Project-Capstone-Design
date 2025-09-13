@@ -1,0 +1,94 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: vulnscanner_redis
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - vulnscanner_network
+
+  web:
+    build: .
+    container_name: vulnscanner_web
+    environment:
+      - DEBUG=True
+      - DJANGO_DOCKER_ENV=True
+      - USE_POSTGRESQL=True
+      - DATABASE_URL=postgresql://scanner_user:VulnScanner2024!@host.docker.internal:5432/vulnerability_scanner
+      - REDIS_URL=redis://redis:6379/0
+      - SECRET_KEY=your-super-secret-key-change-in-production
+      - ALLOWED_HOSTS=localhost,127.0.0.1,0.0.0.0
+      - DJANGO_SUPERUSER_USERNAME=syahla
+      - DJANGO_SUPERUSER_EMAIL=syahla@vulnscanner.local
+      - DJANGO_SUPERUSER_PASSWORD=SyahlaAdmin2024!
+    volumes:
+      - ./media:/app/media
+      - ./static:/app/static
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - vulnscanner_network
+
+  # NEW: Nikto Scanner - Always Running (Standby)
+  nikto-scanner:
+    build: ./monitoring/nikto-worker
+    container_name: nikto_scanner
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - WEBAPP_URL=http://vulnscanner_web:8000
+      - WORKER_MODE=standby
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - vulnscanner_network
+    # NO PORTS - internal monitoring only
+    healthcheck:
+      test: ["CMD", "python", "-c", "import redis; redis.Redis.from_url('redis://redis:6379/0').ping()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # NEW: Nmap Scanner - Always Running (Standby)
+  nmap-scanner:
+    build: ./monitoring/nmap-worker
+    container_name: nmap_scanner
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - WEBAPP_URL=http://vulnscanner_web:8000
+      - WORKER_MODE=standby
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - vulnscanner_network
+    # NO PORTS - internal monitoring only
+    healthcheck:
+      test: ["CMD", "python", "-c", "import redis; redis.Redis.from_url('redis://redis:6379/0').ping()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  redis_data:
+
+networks:
+  vulnscanner_network:
+    driver: bridge
